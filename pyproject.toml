@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mx-flashattn"
+version = "0.1.0"
+description = "Zero-DSP Pure-RTL Microscaling FlashAttention + Shift-Plumbing (Phase 1 Golden Model)"
+readme = "README.md"
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+include = ["mx_flashattn*", "benchmarks*", "experiments*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
