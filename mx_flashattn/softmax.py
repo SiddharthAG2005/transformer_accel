@@ -219,9 +219,14 @@ def attention_softmax_pv(
         return out, {"skip_rate": 0.0}
 
     if cfg.mode == "base2_online_hw":
-        # Hardware base-2 conversion: z_j = quant_Q(I.F)(score * log2e_csd)
-        log2e_mult = LOG2E_CSD if cfg.approx_log2e else LOG2E_EXACT
-        z_q = _quantize_fixed(scores * log2e_mult, cfg.score_int_bits, cfg.score_frac_bits)
+        # Hardware base-2 conversion:
+        # - Standard PTQ: z_j = quant_Q(I.F)(score * log2e_csd)
+        # - SW-HW Co-Design native_base2=True: z_j = quant_Q(I.F)(score) (0 log2(e) multiplier!)
+        if cfg.native_base2:
+            z_q = _quantize_fixed(scores, cfg.score_int_bits, cfg.score_frac_bits)
+        else:
+            log2e_mult = LOG2E_CSD if cfg.approx_log2e else LOG2E_EXACT
+            z_q = _quantize_fixed(scores * log2e_mult, cfg.score_int_bits, cfg.score_frac_bits)
 
         pow2_lut = build_pow2_neg_frac_lut(
             frac_bits=cfg.score_frac_bits,

@@ -52,6 +52,9 @@ class SoftmaxConfig:
     cutoff_shift: int = 16
     # Use log2(e) 3-term CSD approximation (1 + 2^-1 - 2^-4 + 2^-8 = 1.44140625)
     approx_log2e: bool = True
+    # SW-HW Co-Design: train/run with native base-2 softmax 2^(QK^T/sqrt(d)),
+    # eliminating the log2(e) CSD multiplier completely in RTL!
+    native_base2: bool = False
     # Use 2-way associative ping-pong (even/odd keys) matching 200MHz RTL pipeline
     ping_pong_2way: bool = True
     # Final 1/L reciprocal LUT bits (6-bit address = native 1 Artix-7 LUT6/bit!)
@@ -104,6 +107,10 @@ class MXFlashAttnConfig:
     shared_max_align: bool = True
     # Quantize output O back to MXFP4 at end of attention head
     quantize_output: bool = False
+    # SW-HW Co-Design: Online Zero-DSP Walsh-Hadamard outlier smoothing (0 = off, 16 = FWHT-16, 64 = FWHT-64)
+    hadamard_size: int = 0
+    # Also apply FWHT to V before quantization (inverted on O, or folded offline into W_O)
+    hadamard_v: bool = True
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -271,5 +278,67 @@ def get_preset_modes() -> Dict[str, MXFlashAttnConfig]:
             ),
             rmsnorm=RMSNormConfig(mode="shift_rmsnorm", inv_sqrt_mant_bits=4),
             rope=RoPEConfig(mode="shift_csd", csd_bits=6, csd_max_terms=3),
+        ),
+        # --- SW-HW Co-Design Modes (Zero-DSP FWHT-16/64 Outlier Smoothing) ---
+        "mx_flashattn_k16_fwht16_full": MXFlashAttnConfig(
+            name="mx_flashattn_k16_fwht16_full",
+            qkv_format="mxfp4_k16",
+            softmax=SoftmaxConfig(
+                mode="base2_online_hw",
+                score_frac_bits=6,
+                lut_out_bits=6,
+                csd_bits=6,
+                csd_max_terms=3,
+            ),
+            rmsnorm=RMSNormConfig(mode="shift_rmsnorm", inv_sqrt_mant_bits=4),
+            rope=RoPEConfig(mode="shift_csd", csd_bits=6, csd_max_terms=3),
+            hadamard_size=16,
+            hadamard_v=True,
+        ),
+        "mx_flashattn_k16_fwht64_full": MXFlashAttnConfig(
+            name="mx_flashattn_k16_fwht64_full",
+            qkv_format="mxfp4_k16",
+            softmax=SoftmaxConfig(
+                mode="base2_online_hw",
+                score_frac_bits=6,
+                lut_out_bits=6,
+                csd_bits=6,
+                csd_max_terms=3,
+            ),
+            rmsnorm=RMSNormConfig(mode="shift_rmsnorm", inv_sqrt_mant_bits=4),
+            rope=RoPEConfig(mode="shift_csd", csd_bits=6, csd_max_terms=3),
+            hadamard_size=64,
+            hadamard_v=True,
+        ),
+        "mxint5_k16_fwht64_full": MXFlashAttnConfig(
+            name="mxint5_k16_fwht64_full",
+            qkv_format="mxint5_k16",
+            softmax=SoftmaxConfig(
+                mode="base2_online_hw",
+                score_frac_bits=6,
+                lut_out_bits=6,
+                csd_bits=6,
+                csd_max_terms=3,
+            ),
+            rmsnorm=RMSNormConfig(mode="shift_rmsnorm", inv_sqrt_mant_bits=4),
+            rope=RoPEConfig(mode="shift_csd", csd_bits=6, csd_max_terms=3),
+            hadamard_size=64,
+            hadamard_v=True,
+        ),
+        "mx_flashattn_k16_fwht16_native_b2": MXFlashAttnConfig(
+            name="mx_flashattn_k16_fwht16_native_b2",
+            qkv_format="mxfp4_k16",
+            softmax=SoftmaxConfig(
+                mode="base2_online_hw",
+                score_frac_bits=6,
+                lut_out_bits=6,
+                csd_bits=6,
+                csd_max_terms=3,
+                native_base2=True,
+            ),
+            rmsnorm=RMSNormConfig(mode="shift_rmsnorm", inv_sqrt_mant_bits=4),
+            rope=RoPEConfig(mode="shift_csd", csd_bits=6, csd_max_terms=3),
+            hadamard_size=16,
+            hadamard_v=True,
         ),
     }

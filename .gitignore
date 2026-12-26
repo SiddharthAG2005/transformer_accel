@@ -15,6 +15,7 @@ rtl_vectors/*.hex
 rtl_vectors/*.npy
 rtl_vectors/*.svh
 results/summary_tables.md
+results/codesign_summary.md
 !results/.gitkeep
 !rtl_vectors/.gitkeep
 .DS_Store

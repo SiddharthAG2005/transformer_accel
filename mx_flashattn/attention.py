@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 
 from .config import MXFlashAttnConfig
+from .hadamard import fwht_last_dim
 from .plumbing import apply_rope_hw, rms_norm_hw
 from .quantize import (
     mx_mxfp4_qk_dot_aligned,
@@ -50,9 +51,18 @@ def mx_flash_attention(
     d = q.shape[-1]
     inv_sqrt_d = 1.0 / math.sqrt(float(d))
 
-    # Optional RoPE before MX quantization (matches RTL pipeline: Norm -> Proj -> RoPE -> MX_Quant)
+    # Optional RoPE before MX quantization (matches RTL pipeline: Norm -> Proj -> RoPE -> FWHT -> MX_Quant)
     if apply_rope:
         q, k = apply_rope_hw(q, k, cfg.rope, positions=positions, interleaved=rope_interleaved)
+
+    # Optional Zero-DSP Walsh-Hadamard outlier smoothing (FWHT-16 or FWHT-64)
+    # Invariance: (Q H)(K H)^T = Q K^T; Softmax(QK^T)(V H) = (Softmax(QK^T)V) H
+    use_fwht = cfg.hadamard_size > 1 and (d % cfg.hadamard_size == 0)
+    if use_fwht:
+        q = fwht_last_dim(q, block_size=cfg.hadamard_size, normalize=True)
+        k = fwht_last_dim(k, block_size=cfg.hadamard_size, normalize=True)
+        if cfg.hadamard_v:
+            v = fwht_last_dim(v, block_size=cfg.hadamard_size, normalize=True)
 
     fmt = cfg.qkv_format
     if fmt in ("mxfp4_k16", "mxfp4_k32") and cfg.shared_max_align:
@@ -87,6 +97,10 @@ def mx_flash_attention(
         attn_mask=attn_mask,
     )
 
+    # Self-inverse FWHT on O if V was rotated (mathematically equivalent to folding H into W_O offline)
+    if use_fwht and cfg.hadamard_v:
+        out = fwht_last_dim(out, block_size=cfg.hadamard_size, normalize=True)
+
     if cfg.quantize_output and fmt in ("mxfp4_k16", "mxfp4_k32"):
         k_blk = 16 if fmt == "mxfp4_k16" else 32
         out = quantize_mxfp4(out, block_size=k_blk).dequantize()
@@ -119,6 +133,7 @@ class MXFlashTransformerBlock(nn.Module):
         self.use_rope = use_rope
         self.causal = causal
         self.hw_cfg = hw_cfg
+        self.use_ste_qat = False
 
         self.norm1_weight = nn.Parameter(torch.ones(d_model))
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
@@ -158,6 +173,21 @@ class MXFlashTransformerBlock(nn.Module):
             probs = torch.softmax(scores, dim=-1)
             probs = torch.where(torch.isnan(probs), torch.zeros_like(probs), probs)
             attn_out = torch.matmul(probs, v)
+        elif self.use_ste_qat:
+            from .qat import ste_mx_flash_attention, ste_rms_norm_hw
+
+            xn = ste_rms_norm_hw(x, self.hw_cfg, weight=self.norm1_weight)
+            qkv = self.qkv(xn).reshape(b, s, 3, self.n_heads, self.head_dim).permute(2, 0, 3, 1, 4)
+            q, k, v = qkv[0], qkv[1], qkv[2]
+            attn_out = ste_mx_flash_attention(
+                q,
+                k,
+                v,
+                self.hw_cfg,
+                causal=self.causal,
+                attn_mask=attn_mask,
+                apply_rope=self.use_rope,
+            )
         else:
             xn = rms_norm_hw(x, self.hw_cfg.rmsnorm, weight=self.norm1_weight)
             qkv = self.qkv(xn).reshape(b, s, 3, self.n_heads, self.head_dim).permute(2, 0, 3, 1, 4)
@@ -178,6 +208,9 @@ class MXFlashTransformerBlock(nn.Module):
         if self.hw_cfg is None:
             ms2 = x.pow(2).mean(dim=-1, keepdim=True) + 1e-6
             xn2 = x * torch.rsqrt(ms2) * self.norm2_weight
+        elif self.use_ste_qat:
+            from .qat import ste_rms_norm_hw
+            xn2 = ste_rms_norm_hw(x, self.hw_cfg, weight=self.norm2_weight)
         else:
             xn2 = rms_norm_hw(x, self.hw_cfg.rmsnorm, weight=self.norm2_weight)
 
