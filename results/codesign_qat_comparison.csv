@@ -1,0 +1,11 @@
+task,stage,top1_acc_pct,delta_vs_fp32
+jet_transformer_S32,FP32_baseline,72.83333333333333,0.0
+jet_transformer_S32,PTQ_mxfp4_k16,71.33333333333333,-1.5
+jet_transformer_S32,PTQ_mxfp4_k16_fwht16,72.16666666666667,-0.6666666666666572
+jet_transformer_S32,STE_QAT_mxfp4_k16_fwht16,76.16666666666667,3.333333333333343
+jet_transformer_S32,STE_QAT_native_base2_fwht16,78.5,5.666666666666671
+tiny_vit_cifar10,FP32_baseline,59.65,0.0
+tiny_vit_cifar10,PTQ_mxfp4_k16,59.25,-0.3999999999999986
+tiny_vit_cifar10,PTQ_mxfp4_k16_fwht16,59.7,0.05000000000000426
+tiny_vit_cifar10,STE_QAT_mxfp4_k16_fwht16,57.9,-1.75
+tiny_vit_cifar10,STE_QAT_native_base2_fwht16,59.15,-0.5
